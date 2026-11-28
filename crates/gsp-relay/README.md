@@ -55,6 +55,26 @@ A relay reachable from the internet should set a registration secret
 that authenticates callers. Without one, anyone who can reach it can register
 fragments until its quotas are used up; the relay says so at startup.
 
+### In a container
+
+The repository's `Dockerfile` builds an image with only the relay binary in
+it: no shell, no package manager, and it runs as a non-root user.
+
+```sh
+docker build -t gsp-relay .
+docker run --rm -p 8787:8787 -v gsp-relay-data:/data gsp-relay
+```
+
+The image sets `GSP_RELAY_ADDR=0.0.0.0:8787` and `GSP_RELAY_DATA_DIR=/data`.
+Mount a volume at `/data`, or the data is lost with the container. Pass any
+other setting as an environment variable or a flag, for example
+`-e GSP_RELAY_REGISTRATION_TOKEN=...`; never build a secret into the image.
+The image has no health-check command, so probe `GET /healthz` from whatever
+runs the container. It does not terminate TLS; see below.
+
+No image is published to a registry. Build it from the source you have
+checked out.
+
 SIGINT or SIGTERM stops accepting connections, answers
 held long-polls with an empty `Batch`, and waits up to the shutdown grace for
 requests in flight.

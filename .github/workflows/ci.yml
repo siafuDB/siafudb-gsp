@@ -69,3 +69,52 @@ jobs:
           persist-credentials: false
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo check -p gsp-wire -p gsp-sync --target wasm32-unknown-unknown --locked
+
+  # The container image for the reference relay: build it, then drive a real
+  # push and pull round trip against the running container, and check that
+  # the data survives a restart. The image is also scanned with Trivy. Nothing
+  # is pushed to a registry.
+  relay-image:
+    name: relay container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Build the image
+        run: docker build -t gsp-relay:ci .
+      # Fails on a CRITICAL or HIGH vulnerability that has a fix available.
+      # The org's reusable container workflow is not used here: on a pull
+      # request it scans `<image>:latest`, a tag it does not build, so its
+      # scan step cannot find the image.
+      - name: Scan the image for known vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          image-ref: gsp-relay:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - name: Start the relay
+        run: |
+          docker run -d --name relay -p 127.0.0.1:8787:8787 -v relay-data:/data gsp-relay:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/healthz >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker logs relay
+          exit 1
+      - name: It runs as a non-root user
+        run: test "$(docker inspect relay --format '{{.Config.User}}')" = "65532:65532"
+      - name: Push and pull round trip against the container
+        run: cargo run --locked -p gsp-relay --example roundtrip -- 127.0.0.1:8787
+      - name: The data survives a restart
+        run: |
+          docker restart relay
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/healthz >/dev/null; then break; fi
+            sleep 1
+          done
+          docker logs relay 2>&1 | tee relay.log
+          grep -q 'event=loaded fragments=1 items=4' relay.log

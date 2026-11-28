@@ -1,0 +1,6 @@
+# The image is built from the manifests and the crates only.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+crates/**/target
