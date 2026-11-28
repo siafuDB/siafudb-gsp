@@ -14,15 +14,20 @@ FROM rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-RUN cargo build --release --locked -p gsp-relay --bin gsp-relay \
-    # An empty directory to copy into the runtime image with the right owner:
-    # the runtime image has no shell to create it.
+# Link statically against musl, so the runtime image needs no C library and
+# no other shared library. The relay has no C dependencies. The data
+# directory is created here because the runtime image has no shell.
+RUN target="$(uname -m)-unknown-linux-musl" \
+    && rustup target add "$target" \
+    && cargo build --release --locked -p gsp-relay --bin gsp-relay --target "$target" \
+    && cp "target/$target/release/gsp-relay" /gsp-relay \
     && mkdir /data
 
-# distroless/cc: glibc and libgcc, no shell, no package manager. `nonroot` is
-# uid and gid 65532.
-FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
-COPY --from=build /src/target/release/gsp-relay /usr/local/bin/gsp-relay
+# distroless/static: CA certificates, time zone data and a passwd file, and
+# nothing else. No C library, no OpenSSL, no shell, no package manager.
+# `nonroot` is uid and gid 65532.
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
+COPY --from=build /gsp-relay /usr/local/bin/gsp-relay
 COPY --from=build --chown=65532:65532 /data /data
 
 # Listen on every interface inside the container, and keep data in /data.
