@@ -72,7 +72,8 @@ jobs:
 
   # The container image for the reference relay: build it, then drive a real
   # push and pull round trip against the running container, and check that
-  # the data survives a restart. Nothing is pushed to a registry.
+  # the data survives a restart. The image is also scanned with Trivy. Nothing
+  # is pushed to a registry.
   relay-image:
     name: relay container image
     runs-on: ubuntu-latest
@@ -83,6 +84,18 @@ jobs:
           persist-credentials: false
       - name: Build the image
         run: docker build -t gsp-relay:ci .
+      # Fails on a CRITICAL or HIGH vulnerability that has a fix available.
+      # The org's reusable container workflow is not used here: on a pull
+      # request it scans `<image>:latest`, a tag it does not build, so its
+      # scan step cannot find the image.
+      - name: Scan the image for known vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          image-ref: gsp-relay:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
       - name: Start the relay
         run: |
           docker run -d --name relay -p 127.0.0.1:8787:8787 -v relay-data:/data gsp-relay:ci
@@ -105,20 +118,3 @@ jobs:
           done
           docker logs relay 2>&1 | tee relay.log
           grep -q 'event=loaded fragments=1 items=4' relay.log
-
-  # The org's container workflow: builds the image again and scans it with
-  # Trivy; CRITICAL and HIGH findings fail the job. `push` stays false, so
-  # nothing is published or signed. The permissions are the ones that
-  # reusable workflow declares; with `push: false` it uses only
-  # `security-events` (to upload the scan result).
-  relay-image-scan:
-    name: relay container image scan
-    uses: nyuchi/.github/.github/workflows/reusable-ci-container.yml@0e026639ad69fef58704e114e1db4401a1c5f0ba # v0.18.0
-    with:
-      image-name: ghcr.io/siafudb/gsp-relay
-      push: false
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      security-events: write
