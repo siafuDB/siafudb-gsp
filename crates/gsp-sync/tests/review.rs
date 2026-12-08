@@ -667,3 +667,64 @@ fn unechoed_items_are_bounded() {
     assert_eq!(c.r.stats().unechoed, 0);
     assert_eq!(c.r.stats().applied, 0);
 }
+
+/// siafuDB/siafudb#73. The relay can hand a pushed item back (a long poll
+/// that was already open) before the push is acknowledged, so the echo finds
+/// the item still in the outbox. A forked replica must recognise it there
+/// too: taking it as a second version of its own chain would put the device
+/// back on the branch its peers rejected, and `reset_identity` would then
+/// find nothing to re-issue. The write would stay on this device only.
+#[test]
+fn an_echo_that_arrives_before_the_ack_does_not_undo_the_fork() {
+    let mut a = Dev::new(1);
+    let mut b = Dev::new(2);
+    let (ga, gb) = (a.drain(), b.drain());
+    statuses(&mut b, &ga, T0);
+    statuses(&mut a, &gb, T0);
+    let saved = a.r.to_bytes().unwrap();
+    a.commit(&[node(1, &[], &[("v", int(1))])], T0);
+    let first = a.drain();
+    assert_eq!(statuses(&mut b, &first, T0), [IngestStatus::Applied]);
+
+    // Rolled back, A writes before reading the relay, and pushes.
+    a.r = Replica::from_bytes(&saved, a.config).unwrap();
+    a.model = Model::of(&a.r);
+    a.commit(&[node(2, &[], &[("v", int(2))])], T0 + 5);
+    let pushed: Vec<Vec<u8>> =
+        a.r.outbox_peek(usize::MAX)
+            .into_iter()
+            .map(<[u8]>::to_vec)
+            .collect();
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(
+        statuses(&mut b, &pushed, T0 + 10),
+        [IngestStatus::Rejected(Reject::Equivocation)]
+    );
+
+    // The pull answers before the push does: the earlier op, then the echo.
+    assert_eq!(
+        a.ingest(&first[0], 0, T0 + 10).status,
+        IngestStatus::Applied
+    );
+    assert!(a.r.forked());
+    let echo = a.ingest(&pushed[0], 0, T0 + 10);
+    assert_eq!(echo.status, IngestStatus::Duplicate);
+    assert!(echo.effects.is_empty());
+    // Only now the acknowledgement.
+    assert_eq!(a.r.outbox_ack(1), 1);
+    // A restart in between changes nothing.
+    a.restore();
+    assert!(a.r.forked());
+
+    let effects = a.r.reset_identity([0x71; 32], [0x72; 24]).unwrap();
+    a.model.apply_all(&effects, true);
+    // The new genesis and the write that peers had rejected.
+    assert_eq!(a.r.outbox_len(), 2);
+    let rejoin = a.drain();
+    assert_eq!(
+        statuses(&mut b, &rejoin, T0 + 20),
+        [IngestStatus::KeyLog, IngestStatus::Applied]
+    );
+    assert!(b.r.node(&gid(2)).is_some(), "the write reached the peer");
+    assert_eq!(a.r.nodes(), b.r.nodes());
+}

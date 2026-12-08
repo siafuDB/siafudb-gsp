@@ -1006,6 +1006,14 @@ impl Replica {
         if sealed.len() > MAX_SEALED_BYTES {
             return self.reject(Reject::TooLarge);
         }
+        // One of our own items coming back before its push was acknowledged
+        // (a pull that was already waiting can answer first). It stays in
+        // the outbox; the acknowledgement moves it on. Without this, a
+        // forked replica would take it for a second version of its own
+        // chain and adopt the branch its peers rejected.
+        if self.outbox.iter().any(|item| item.as_slice() == sealed) {
+            return self.duplicate();
+        }
         // One of our own items coming back: the relay has it.
         if !self.unechoed.is_empty() {
             let hash = *blake3::hash(sealed).as_bytes();
