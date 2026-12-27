@@ -1526,7 +1526,8 @@ proptest! {
 #[cfg(not(feature = "ml-dsa"))]
 #[test]
 fn production_config_refuses_missing_ml_dsa() {
-    assert!(Replica::create(ROOT, [1; 32], [2; 24], Config::default()).is_err());
+    let nonce = Rng(0xEC11_0002).nonce();
+    assert!(Replica::create(ROOT, [1; 32], nonce, Config::default()).is_err());
     let bytes = Dev::new(1).r.to_bytes().unwrap();
     assert!(Replica::from_bytes(&bytes, Config::default()).is_err());
 }

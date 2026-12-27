@@ -241,7 +241,8 @@ fn relay_token_is_different_for_every_relay() {
         blake3::derive_key("gsp/v0/relay-token", &[7u8; 32]).to_vec()
     );
     // Through a replica it is the same value.
-    let r = Replica::create([7; 32], [1; 32], [2; 24], test_config()).unwrap();
+    let nonce = common::Rng(0xEC11_0001).nonce();
+    let r = Replica::create([7; 32], [1; 32], nonce, test_config()).unwrap();
     assert_eq!(r.relay_token("https://relay.example").unwrap().to_vec(), a);
     assert_eq!(r.relay_token("relay.example"), Err(OriginError::Scheme));
 }

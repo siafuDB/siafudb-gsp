@@ -473,16 +473,19 @@ fn deeply_nested_values_survive_the_state() {
 
 #[test]
 fn create_is_deterministic_in_its_inputs() {
-    let a = Replica::create(ROOT, [1; 32], [3; 24], test_config()).unwrap();
-    let b = Replica::create(ROOT, [1; 32], [3; 24], test_config()).unwrap();
+    let mut rng = Rng(0xABCD_1100);
+    // Repeat the identical input only for the determinism assertion.
+    let nonce = rng.nonce();
+    let a = Replica::create(ROOT, [1; 32], nonce, test_config()).unwrap();
+    let b = Replica::create(ROOT, [1; 32], nonce, test_config()).unwrap();
     assert_eq!(*a.to_bytes().unwrap(), *b.to_bytes().unwrap());
     assert_eq!(a.author(), b.author());
     // Another seed is another author in the same fragment; another root is
     // another fragment and, for the same seed, another author.
-    let c = Replica::create(ROOT, [2; 32], [3; 24], test_config()).unwrap();
+    let c = Replica::create(ROOT, [2; 32], rng.nonce(), test_config()).unwrap();
     assert_ne!(a.author(), c.author());
     assert_eq!(a.fragment_id(), c.fragment_id());
-    let d = Replica::create([9; 32], [1; 32], [3; 24], test_config()).unwrap();
+    let d = Replica::create([9; 32], [1; 32], rng.nonce(), test_config()).unwrap();
     assert_ne!(a.fragment_id(), d.fragment_id());
     assert_ne!(a.author(), d.author());
     assert_eq!(a.pairing().root(), &ROOT);
