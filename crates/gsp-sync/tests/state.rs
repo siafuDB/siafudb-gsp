@@ -9,7 +9,7 @@ use gsp_wire::{Op, Plain, SealedOp, Value};
 /// state with tombstones, hidden edges and unset registers, pending ops of
 /// three kinds, an outbox, an equivocation record, non-zero counters.
 fn busy() -> (Dev, Forge) {
-    let drift = Config::default().max_drift_ms;
+    let drift = test_config().max_drift_ms;
     let mut d = Dev::new(1);
     d.drain();
     let mut other = Dev::new(2);
@@ -87,14 +87,14 @@ fn value_of(state: &[u8]) -> Vec<Value> {
 }
 
 fn restore(items: Vec<Value>) -> Result<Replica, Error> {
-    Replica::from_bytes(&Value::Array(items).encode().unwrap(), Config::default())
+    Replica::from_bytes(&Value::Array(items).encode().unwrap(), test_config())
 }
 
 #[test]
 fn round_trip_preserves_everything() {
     let (d, _) = busy();
     let bytes = d.r.to_bytes().unwrap();
-    let back = Replica::from_bytes(&bytes, Config::default()).unwrap();
+    let back = Replica::from_bytes(&bytes, test_config()).unwrap();
     assert_eq!(
         *back.to_bytes().unwrap(),
         *bytes,
@@ -125,7 +125,8 @@ fn state_layout_is_tagged_and_versioned() {
     let items = value_of(&bytes);
     assert_eq!(items.len(), 14);
     assert_eq!(items[0], text("gsp-sync-state"));
-    assert_eq!(items[1], int(2));
+    let version = if cfg!(feature = "ml-dsa") { 3 } else { 2 };
+    assert_eq!(items[1], int(version));
     assert_eq!(
         items[2],
         Value::Bytes(ROOT.to_vec()),
@@ -134,10 +135,10 @@ fn state_layout_is_tagged_and_versioned() {
     assert_eq!(items[3], Value::Bytes(vec![1; 32]), "and the device seed");
 
     let mut v = items.clone();
-    v[1] = int(3);
-    assert_eq!(restore(v).unwrap_err(), Error::StateVersion(3));
+    v[1] = int(4);
+    assert_eq!(restore(v).unwrap_err(), Error::StateVersion(4));
     // The layouts of earlier versions of this crate are not read either.
-    for old in [0, 1] {
+    for old in 0..version {
         let mut v = items.clone();
         v[1] = int(old);
         assert_eq!(restore(v).unwrap_err(), Error::StateVersion(old as u64));
@@ -157,7 +158,7 @@ fn state_layout_is_tagged_and_versioned() {
     assert!(restore(items).is_ok());
     for junk in [&b""[..], b"\x80", b"\xf6", b"gsp-sync-state"] {
         assert!(matches!(
-            Replica::from_bytes(junk, Config::default()),
+            Replica::from_bytes(junk, test_config()),
             Err(Error::State(_))
         ));
     }
@@ -182,9 +183,9 @@ fn decoding_is_strict() {
     // Trailing bytes, truncation, non-canonical CBOR.
     let mut longer = bytes.to_vec();
     longer.push(0);
-    assert!(Replica::from_bytes(&longer, Config::default()).is_err());
+    assert!(Replica::from_bytes(&longer, test_config()).is_err());
     for cut in [1, bytes.len() / 3, bytes.len() - 1] {
-        assert!(Replica::from_bytes(&bytes[..cut], Config::default()).is_err());
+        assert!(Replica::from_bytes(&bytes[..cut], test_config()).is_err());
     }
 
     // Authors out of order, duplicated, or without this device.
@@ -372,7 +373,7 @@ fn any_single_byte_change_is_refused_or_is_itself_canonical() {
     for i in (0..header).chain((header..bytes.len()).step_by(4)) {
         let mut t = bytes.clone();
         t[i] ^= 0x01;
-        match Replica::from_bytes(&t, Config::default()) {
+        match Replica::from_bytes(&t, test_config()) {
             Ok(r) => {
                 ok += 1;
                 assert!(
@@ -472,16 +473,16 @@ fn deeply_nested_values_survive_the_state() {
 
 #[test]
 fn create_is_deterministic_in_its_inputs() {
-    let a = Replica::create(ROOT, [1; 32], [3; 24], Config::default()).unwrap();
-    let b = Replica::create(ROOT, [1; 32], [3; 24], Config::default()).unwrap();
+    let a = Replica::create(ROOT, [1; 32], [3; 24], test_config()).unwrap();
+    let b = Replica::create(ROOT, [1; 32], [3; 24], test_config()).unwrap();
     assert_eq!(*a.to_bytes().unwrap(), *b.to_bytes().unwrap());
     assert_eq!(a.author(), b.author());
     // Another seed is another author in the same fragment; another root is
     // another fragment and, for the same seed, another author.
-    let c = Replica::create(ROOT, [2; 32], [3; 24], Config::default()).unwrap();
+    let c = Replica::create(ROOT, [2; 32], [3; 24], test_config()).unwrap();
     assert_ne!(a.author(), c.author());
     assert_eq!(a.fragment_id(), c.fragment_id());
-    let d = Replica::create([9; 32], [1; 32], [3; 24], Config::default()).unwrap();
+    let d = Replica::create([9; 32], [1; 32], [3; 24], test_config()).unwrap();
     assert_ne!(a.fragment_id(), d.fragment_id());
     assert_ne!(a.author(), d.author());
     assert_eq!(a.pairing().root(), &ROOT);
@@ -565,6 +566,6 @@ fn nan_and_negative_zero_are_values_like_any_other() {
     assert_eq!(b.r.ingest(&items[1], 0, T0 + 7).effects, put(0.0).to_vec());
     // And the state round-trips with a NaN inside.
     let bytes = a.r.to_bytes().unwrap();
-    let back = Replica::from_bytes(&bytes, Config::default()).unwrap();
+    let back = Replica::from_bytes(&bytes, test_config()).unwrap();
     assert_eq!(*back.to_bytes().unwrap(), *bytes);
 }

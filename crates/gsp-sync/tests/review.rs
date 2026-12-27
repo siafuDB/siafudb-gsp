@@ -412,7 +412,7 @@ fn an_own_op_that_does_not_chain_from_the_head_forks() {
 fn a_far_future_clock_does_not_pin_the_cursor() {
     let cfg = Config {
         max_pending_items: 8,
-        ..Config::default()
+        ..test_config()
     };
     let mut victim = Dev::with(ROOT, 1, cfg);
     let mut honest = Dev::new(2);
@@ -501,7 +501,7 @@ fn an_unsatisfiable_dep_does_not_keep_an_op_pending() {
     // A genesis that is never sent still leaves its ops pending: nothing
     // can be checked without it. They are bounded, per claimed author.
     let mut ghost = Forge::new(ROOT, 78);
-    let cap = Config::default().max_pending_items_per_author as u64;
+    let cap = test_config().max_pending_items_per_author as u64;
     let mut prev = None;
     for i in 0..cap + 10 {
         let op = ghost.op(i + 1, prev.as_ref(), T0 + i, &[node(2, &[], &[])]);
@@ -638,7 +638,7 @@ fn a_relay_reset_is_noticed_and_in_flight_items_are_pushed_again() {
 fn unechoed_items_are_bounded() {
     let config = Config {
         max_unechoed_items: 3,
-        ..Config::default()
+        ..test_config()
     };
     let mut a = Dev::with(ROOT, 1, config);
     for i in 0..6u8 {

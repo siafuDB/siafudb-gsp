@@ -163,7 +163,7 @@ struct World {
 
 impl World {
     fn new(n: usize) -> World {
-        World::with(n, Config::default())
+        World::with(n, test_config())
     }
 
     fn with(n: usize, config: Config) -> World {
@@ -393,12 +393,12 @@ proptest! {
         let now = w.now + 10;
 
         // Roll device 0 back and let it pull.
-        let r = Replica::from_bytes(&saved, Config::default()).unwrap();
+        let r = Replica::from_bytes(&saved, test_config()).unwrap();
         let mut rolled = Dev {
             model: Model::of(&r),
             r,
             rng: Rng(seed ^ 0xABCD_EF01),
-            config: Config::default(),
+            config: test_config(),
         };
         let mut rng = Rng(seed | 1);
         if shuffled_first {
@@ -533,7 +533,7 @@ proptest! {
         let config = Config {
             max_pending_items_per_author: 3,
             max_pending_items: 7,
-            ..Config::default()
+            ..test_config()
         };
         let mut w = World::with(n, config);
         let mut mallory = Chain::new(90);

@@ -18,3 +18,7 @@ debug = "line-tables-only"
 
 [profile.test]
 debug = "line-tables-only"
+
+# The restore and convergence suites repeatedly verify hybrid key logs.
+[profile.test.package."*"]
+opt-level = 2
