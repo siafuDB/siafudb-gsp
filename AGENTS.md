@@ -39,7 +39,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 
-# Ed25519-only build that a browser bundle can use (the `ml-dsa` feature off)
+# Isolated classical compatibility fixtures (not an online/browser profile)
 cargo clippy -p gsp-wire -p gsp-sync --no-default-features --all-targets --locked -- -D warnings
 cargo test -p gsp-wire -p gsp-sync --no-default-features --locked
 
