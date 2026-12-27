@@ -189,7 +189,7 @@ fn unsupported_kinds_are_dropped_and_counted() {
             from_seq: 1,
         },
     }
-    .sign(&[&f.signer])
+    .sign(&f.signer.iter().collect::<Vec<_>>())
     .unwrap();
     assert_eq!(
         rejected(&d.ingest(&f.seal(&Plain::KeyLog(add)), 0, T0)),
@@ -347,7 +347,7 @@ fn fixture(name: &str, bytes: &[u8]) {
 #[cfg(feature = "ml-dsa")]
 #[test]
 fn a_hybrid_author_is_accepted_and_a_downgraded_op_is_not() {
-    // Another device may choose Ed25519 + ML-DSA-65 at genesis. Its ops need
+    // A device must use Ed25519 + ML-DSA-65 at genesis. Its ops need
     // both signatures; stripping the post-quantum one must not get through.
     use gsp_wire::{KeyLog, SigningKey};
     let pairing = Pairing::from_root(ROOT);
@@ -442,7 +442,7 @@ fn a_hybrid_author_with_and_without_the_ml_dsa_feature() {
         assert!(d.poll(T0 + 1).is_empty());
         assert_eq!(d.r.stats().pending, 1);
     }
-    // Ed25519 authors, local commits and state work either way.
+    // Matching authors, local commits and state work in both test profiles.
     let mine = sealer.op(1, None, T0, &[node(2, &[], &[])]);
     assert_eq!(
         d.ingest(&sealer.sealed_op(&mine), 3, T0).status,
@@ -900,7 +900,7 @@ fn an_op_applies_before_the_op_of_another_author_it_names() {
 fn pending_is_bounded_per_author_and_never_holds_the_cursor() {
     let config = Config {
         max_pending_items_per_author: 3,
-        ..Config::default()
+        ..test_config()
     };
     let mut f = Forge::new(ROOT, 9);
     let mut g = Forge::new(ROOT, 10);
@@ -1025,7 +1025,7 @@ fn the_global_pending_bound_drops_the_incoming_op() {
     // insider inventing authors runs into the bound on the whole store.
     let config = Config {
         max_pending_items: 4,
-        ..Config::default()
+        ..test_config()
     };
     let mut d = Dev::with(ROOT, 1, config);
     let mut statuses = Vec::new();
@@ -1055,11 +1055,11 @@ fn the_global_pending_bound_drops_the_incoming_op() {
     for config in [
         Config {
             max_pending_bytes: one + 10,
-            ..Config::default()
+            ..test_config()
         },
         Config {
             max_pending_bytes_per_author: one + 10,
-            ..Config::default()
+            ..test_config()
         },
     ] {
         let mut d = Dev::with(ROOT, 1, config);
@@ -1081,7 +1081,7 @@ fn the_global_pending_bound_drops_the_incoming_op() {
 fn needs_resync_survives_a_restore_and_clear_pending_empties_the_store() {
     let config = Config {
         max_pending_items_per_author: 1,
-        ..Config::default()
+        ..test_config()
     };
     let mut f = Forge::new(ROOT, 9);
     let mut d = Dev::with(ROOT, 1, config);
@@ -1102,7 +1102,7 @@ fn needs_resync_survives_a_restore_and_clear_pending_empties_the_store() {
 fn authors_are_capped() {
     let config = Config {
         max_authors: 3,
-        ..Config::default()
+        ..test_config()
     };
     let mut d = Dev::with(ROOT, 1, config);
     let mut forges: Vec<Forge> = (0..4).map(|i| Forge::new(ROOT, 50 + i)).collect();
@@ -1129,7 +1129,7 @@ fn authors_are_capped() {
         d.ingest(&forges[2].sealed_op(&op), 0, T0).status,
         IngestStatus::Pending(PendingReason::UnknownAuthor)
     );
-    assert_eq!(Config::default().max_authors, 64);
+    assert_eq!(test_config().max_authors, 64);
 }
 
 #[test]
@@ -1180,7 +1180,7 @@ fn unverifiable_ops_are_kept_and_checked_again_after_a_restore() {
     // And they are bounded like everything else that is held.
     let config = Config {
         max_pending_items_per_author: 2,
-        ..Config::default()
+        ..test_config()
     };
     let mut d = Dev::with(ROOT, 1, config);
     for i in 0..4u8 {
@@ -1210,7 +1210,7 @@ fn unverifiable_ops_are_kept_and_checked_again_after_a_restore() {
 
 #[test]
 fn an_op_from_the_future_is_held_until_the_clock_catches_up() {
-    let drift = Config::default().max_drift_ms;
+    let drift = test_config().max_drift_ms;
     let mut f = Forge::new(ROOT, 9);
     let mut d = dev_knowing(&mut f);
     let far = T0 + drift + 60_000;
@@ -1284,7 +1284,7 @@ fn an_op_from_the_future_is_held_until_the_clock_catches_up() {
 
 #[test]
 fn a_held_op_is_released_by_any_later_ingest() {
-    let drift = Config::default().max_drift_ms;
+    let drift = test_config().max_drift_ms;
     let mut f = Forge::new(ROOT, 9);
     let mut d = dev_knowing(&mut f);
     let op = f.op(1, None, T0 + drift + 1000, &[node(1, &[], &[])]);
@@ -1298,7 +1298,7 @@ fn a_held_op_is_released_by_any_later_ingest() {
 
 #[test]
 fn an_op_beyond_the_clock_horizon_is_rejected_and_reported() {
-    let cfg = Config::default();
+    let cfg = test_config();
     assert_eq!(cfg.max_clock_ahead_ms, 24 * 60 * 60 * 1000);
     let mut f = Forge::new(ROOT, 9);
     let mut g = Forge::new(ROOT, 10);
@@ -1486,7 +1486,7 @@ proptest! {
             let out = d.ingest(b, seq, now);
             prop_assert!(matches!(out.status, IngestStatus::Rejected(_)));
             prop_assert!(out.effects.is_empty());
-            prop_assert!(Replica::from_bytes(b, Config::default()).is_err());
+            prop_assert!(Replica::from_bytes(b, test_config()).is_err());
         }
         prop_assert_eq!(d.r.nodes(), nodes);
         prop_assert_eq!(d.r.stats().pending, 0);
@@ -1521,4 +1521,36 @@ proptest! {
             prop_assert!(d.r.nodes().is_empty());
         }
     }
+}
+
+#[cfg(not(feature = "ml-dsa"))]
+#[test]
+fn production_config_refuses_missing_ml_dsa() {
+    let nonce = Rng(0xEC11_0002).nonce();
+    assert!(Replica::create(ROOT, [1; 32], nonce, Config::default()).is_err());
+    let bytes = Dev::new(1).r.to_bytes().unwrap();
+    assert!(Replica::from_bytes(&bytes, Config::default()).is_err());
+}
+
+#[cfg(feature = "ml-dsa")]
+#[test]
+fn classical_genesis_cannot_admit_an_author() {
+    let mut d = Dev::new(1);
+    let mut sealer = Forge::new(ROOT, 9);
+    let ed = gsp_wire::SigningKey::ed25519(&[9; 32]);
+    let genesis = KeyLogEntry {
+        hash_alg: 1,
+        prev: None,
+        action: KeyLogAction::Genesis {
+            fragment_id: d.r.fragment_id().to_vec(),
+            keys: vec![ed.public()],
+            policy: vec![1],
+        },
+    }
+    .sign(&[&ed])
+    .unwrap();
+    let item = sealer.seal(&Plain::KeyLog(genesis));
+    assert_eq!(rejected(&d.ingest(&item, 1, T0)), &Reject::Unsupported);
+    assert_eq!(d.r.stats().authors, 1);
+    assert!(d.r.nodes().is_empty());
 }

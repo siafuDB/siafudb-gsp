@@ -10,6 +10,14 @@ use gsp_wire::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+pub fn test_config() -> Config {
+    Config {
+        #[cfg(not(feature = "ml-dsa"))]
+        offline_fixture: true,
+        ..Config::default()
+    }
+}
+
 pub const ROOT: [u8; 32] = [0xA5; 32];
 pub const T0: u64 = 1_800_000_000_000;
 
@@ -220,7 +228,7 @@ pub struct Dev {
 
 impl Dev {
     pub fn new(seed: u8) -> Dev {
-        Dev::with(ROOT, seed, Config::default())
+        Dev::with(ROOT, seed, test_config())
     }
 
     pub fn with(root: [u8; 32], seed: u8, config: Config) -> Dev {
@@ -305,7 +313,7 @@ pub fn deliver(items: &[Vec<u8>], to: &mut [&mut Dev], now: u64) {
 pub struct Forge {
     pub key: FragmentKey,
     pub fragment_id: Vec<u8>,
-    pub signer: SigningKey,
+    pub signer: Vec<SigningKey>,
     pub genesis: Vec<u8>,
     pub log: KeyLog,
     pub rng: Rng,
@@ -330,17 +338,24 @@ impl Forge {
         genesis_for: Vec<u8>,
         seed: u8,
     ) -> Forge {
-        let signer = SigningKey::ed25519(&[seed; 32]);
+        #[cfg(feature = "ml-dsa")]
+        let signer = {
+            let ed = blake3::derive_key("gsp/v0/author/ed25519", &[seed; 32]);
+            let pq = blake3::derive_key("gsp/v0/author/ml-dsa-65", &[seed; 32]);
+            vec![SigningKey::ed25519(&ed), SigningKey::ml_dsa_65(&pq)]
+        };
+        #[cfg(not(feature = "ml-dsa"))]
+        let signer = vec![SigningKey::ed25519(&[seed; 32])];
         let genesis = KeyLogEntry {
             hash_alg: 1,
             prev: None,
             action: KeyLogAction::Genesis {
                 fragment_id: genesis_for,
-                keys: vec![signer.public()],
-                policy: vec![1],
+                keys: signer.iter().map(SigningKey::public).collect(),
+                policy: signer.iter().map(|key| key.alg().id()).collect(),
             },
         }
-        .sign(&[&signer])
+        .sign(&signer.iter().collect::<Vec<_>>())
         .unwrap();
         let log = KeyLog::genesis(&genesis).unwrap();
         Forge {
@@ -393,7 +408,7 @@ impl Forge {
     }
 
     pub fn sign(&self, body: &OpBody) -> Op {
-        Op::sign(body, &[&self.signer]).unwrap()
+        Op::sign(body, &self.signer.iter().collect::<Vec<_>>()).unwrap()
     }
 
     /// A valid signed op carrying `changes`.

@@ -109,15 +109,10 @@
 //!
 //! ## Cargo features
 //!
-//! - **`ml-dsa`** (on by default) turns on `gsp-wire`'s feature of that
-//!   name: verification of authors that sign with Ed25519 + ML-DSA-65. A
-//!   replica's own identity is Ed25519 only either way. Without the feature
-//!   the `ml-dsa` crate is not compiled; the key log of a hybrid author is
-//!   then rejected as [`Reject::Unsupported`] (it cannot be checked, which
-//!   is not the same as invalid) and that author's ops are held as
-//!   [`PendingReason::UnknownAuthor`] within the usual bounds, for a build
-//!   that can read them. Leave it on unless every device of the fragment is
-//!   known to sign with Ed25519 alone.
+//! - **`ml-dsa`** (default) requires Ed25519 and ML-DSA-65 on every
+//!   replica genesis and operation. Version 2 stores require offline migration.
+//!   Without this feature, creation and restore refuse normal configurations.
+//!   Only isolated offline fixtures may opt in to the old profile.
 //!
 //! ## Not audited
 //!

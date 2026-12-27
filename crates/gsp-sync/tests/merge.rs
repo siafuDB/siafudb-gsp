@@ -58,7 +58,12 @@ fn first_push_is_the_genesis_key_log_then_ops() {
     assert_eq!(op.body().seq, 1);
     assert_eq!(op.body().author, a.r.author());
     assert_eq!(op.body().fragment_id, a.r.fragment_id().to_vec());
-    assert_eq!(op.sigs().len(), 1, "policy [Ed25519]: one signature");
+    if cfg!(feature = "ml-dsa") {
+        assert_eq!(op.sigs().len(), 2);
+        assert_eq!(op.sigs()[1].alg, 2);
+    } else {
+        assert_eq!(op.sigs().len(), 1);
+    }
     assert_eq!(op.sigs()[0].alg, 1);
 }
 
@@ -604,7 +609,7 @@ fn deps_are_capped_at_64_keeping_the_most_recent_heads() {
         1,
         Config {
             max_authors: 100,
-            ..Config::default()
+            ..test_config()
         },
     );
     d.drain();

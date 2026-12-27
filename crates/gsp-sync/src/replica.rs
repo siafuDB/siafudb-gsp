@@ -8,7 +8,7 @@ use gsp_wire::op::MAX_DEPS;
 use gsp_wire::{
     DecodeError, EncodeError, EquivocationProof, FragmentKey, HashAlg, Hlc, InvalidReason, KeyLog,
     KeyLogAction, KeyLogEntry, KeyLogError, Multihash, Op, OpBody, Plain, SealError, SealedOp,
-    SigAlg, SigningKey, Value, Verdict, VerifyCtx, verify,
+    SigningKey, Value, Verdict, VerifyCtx, verify,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use zeroize::{Zeroize, Zeroizing};
@@ -22,7 +22,7 @@ pub const MAX_SEALED_BYTES: usize = 256 * 1024;
 pub const MAX_EQUIVOCATIONS: usize = 64;
 
 const STATE_TAG: &str = "gsp-sync-state";
-const STATE_VERSION: u64 = 2;
+const STATE_VERSION: u64 = if cfg!(feature = "ml-dsa") { 3 } else { 2 };
 const CTX_RESET_NONCE: &str = "gsp/v0/reset-identity-nonce";
 
 /// Tunable limits. Not part of the serialised state: pass the same values to
@@ -30,6 +30,10 @@ const CTX_RESET_NONCE: &str = "gsp/v0/reset-identity-nonce";
 /// update syntax; fields may be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {
+    /// Permit isolated classical test fixtures in a build without ML-DSA.
+    /// Never enabled by default. Hybrid builds have no such switch.
+    #[cfg(not(feature = "ml-dsa"))]
+    pub offline_fixture: bool,
     /// How far an op's HLC may lead the local clock and still be applied at
     /// once. Beyond it the op is held. Default 300 000 ms (WIRE-V0 section 4).
     pub max_drift_ms: u64,
@@ -56,6 +60,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            #[cfg(not(feature = "ml-dsa"))]
+            offline_fixture: false,
             max_drift_ms: gsp_wire::op::DEFAULT_MAX_DRIFT_MS,
             max_clock_ahead_ms: 24 * 60 * 60 * 1000,
             max_pending_items: 4096,
@@ -427,7 +433,7 @@ pub struct Replica {
     seed: Zeroizing<[u8; 32]>,
     fragment_id: [u8; FRAGMENT_ID_LEN],
     key: FragmentKey,
-    signer: SigningKey,
+    signer: Vec<SigningKey>,
     me: OpKey,
     clock: Hlc,
     cursor: u64,
@@ -483,23 +489,36 @@ fn hlc_from(v: &Value) -> Option<Hlc> {
 /// A device identity: the signing key, its genesis key-log entry and the
 /// author id that entry defines.
 struct Identity {
-    signer: SigningKey,
+    signer: Vec<SigningKey>,
     log: KeyLog,
     key: OpKey,
 }
 
+#[cfg(feature = "ml-dsa")]
+fn hybrid_policy(log: &KeyLog) -> bool {
+    use gsp_wire::SigAlg;
+    log.policy_at(1) == [SigAlg::Ed25519.id(), SigAlg::MlDsa65.id()]
+}
+
 fn identity(fragment_id: &[u8], seed: &[u8; 32]) -> Result<Identity, Error> {
-    let signer = SigningKey::ed25519(seed);
+    #[cfg(feature = "ml-dsa")]
+    let signer = {
+        let ed = Zeroizing::new(blake3::derive_key("gsp/v0/author/ed25519", seed));
+        let pq = Zeroizing::new(blake3::derive_key("gsp/v0/author/ml-dsa-65", seed));
+        vec![SigningKey::ed25519(&ed), SigningKey::ml_dsa_65(&pq)]
+    };
+    #[cfg(not(feature = "ml-dsa"))]
+    let signer = vec![SigningKey::ed25519(seed)];
     let genesis = KeyLogEntry {
         hash_alg: HashAlg::Blake3_256.id(),
         prev: None,
         action: KeyLogAction::Genesis {
             fragment_id: fragment_id.to_vec(),
-            keys: vec![signer.public()],
-            policy: vec![SigAlg::Ed25519.id()],
+            keys: signer.iter().map(SigningKey::public).collect(),
+            policy: signer.iter().map(|key| key.alg().id()).collect(),
         },
     }
-    .sign(&[&signer])?;
+    .sign(&signer.iter().collect::<Vec<_>>())?;
     let log = KeyLog::genesis(&genesis).map_err(|_| Error::State("genesis"))?;
     let key = OpKey::from_multihash(log.author()).ok_or(Error::State("genesis"))?;
     Ok(Identity { signer, log, key })
@@ -518,6 +537,10 @@ struct Built {
 impl Replica {
     /// A replica with this device's identity and nothing else.
     fn base(root: [u8; 32], device_seed: [u8; 32], config: Config) -> Result<Replica, Error> {
+        #[cfg(not(feature = "ml-dsa"))]
+        if !cfg!(debug_assertions) || !config.offline_fixture {
+            return Err(Error::State("ml-dsa required"));
+        }
         let pairing = Pairing::from_root(root);
         let seed = Zeroizing::new(device_seed);
         let fragment_id = pairing.fragment_id();
@@ -571,10 +594,10 @@ impl Replica {
     /// The same call serves the device that creates a fragment (with a fresh
     /// random `root`) and a device that joins one (with the `root` it was
     /// shown, see [`Pairing::parse`]). `device_seed` is 32 random bytes that
-    /// belong to this device alone; the Ed25519 author key is derived from
+    /// belong to this device alone; the author signing keys are derived from
     /// it. `genesis_nonce` is 24 fresh random bytes.
     ///
-    /// The device's genesis key-log entry (policy `[Ed25519]`) is sealed and
+    /// The device's genesis key-log entry is signed, sealed and
     /// queued as the first outbox item.
     pub fn create(
         root: [u8; 32],
@@ -807,7 +830,7 @@ impl Replica {
     #[allow(clippy::too_many_arguments)]
     fn build_op(
         &self,
-        signer: &SigningKey,
+        signer: &[SigningKey],
         author: OpKey,
         seq: u64,
         prev: Option<OpKey>,
@@ -826,7 +849,7 @@ impl Replica {
             deps: deps.to_vec(),
             payload,
         };
-        let op = Op::sign(&body, &[signer])?;
+        let op = Op::sign(&body, &signer.iter().collect::<Vec<_>>())?;
         let signed = op.to_bytes()?;
         let sealed = SealedOp::seal(
             &self.key,
@@ -1060,6 +1083,10 @@ impl Replica {
             }
             Err(e) => return self.reject(Reject::KeyLog(e)),
         };
+        #[cfg(feature = "ml-dsa")]
+        if !hybrid_policy(&log) {
+            return self.reject(Reject::Unsupported);
+        }
         if log.fragment_id() != self.fragment_id {
             return self.reject(Reject::WrongFragment);
         }
@@ -1860,6 +1887,10 @@ impl Replica {
             let mut a = Fields::exact(a, 7).ok_or(BAD)?;
             let log =
                 KeyLog::genesis(a.bytes().ok_or(BAD)?).map_err(|_| Error::State("key log"))?;
+            #[cfg(feature = "ml-dsa")]
+            if !hybrid_policy(&log) {
+                return Err(Error::State("classical author requires offline migration"));
+            }
             if log.fragment_id() != r.fragment_id {
                 return Err(Error::State("key log of another fragment"));
             }

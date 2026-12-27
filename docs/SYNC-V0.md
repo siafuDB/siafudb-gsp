@@ -64,12 +64,18 @@ arrives sealed under the fragment key. Signatures still give per-device
 attribution, hash-chained history and equivocation detection, but they are not
 an access-control boundary inside the fragment.
 
-Each device has its own author identity: a 32-byte random device seed, an
-Ed25519 key derived from it, and a key log whose genesis policy is `[Ed25519]`.
-Hybrid Ed25519 + ML-DSA-65 is supported by the wire format and can be chosen
-at genesis; it is not the default for Personal fragments because an ML-DSA-65
-signature adds about 3.3 KB to every op, which matters on metered mobile data.
-Confidentiality does not depend on the signature algorithm.
+Each online replica requires Ed25519 and ML-DSA-65 in its genesis policy
+and verifies both signatures on every operation. From a fresh 32-byte device
+seed, derive separate signing seeds with BLAKE3 derive_key using the contexts
+`gsp/v0/author/ed25519` and `gsp/v0/author/ml-dsa-65`. Identity reset follows
+the same rule. The wire encoding is unchanged. Signatures do not encrypt data.
+
+Online state is version 3. Reject older stores without rewriting them. Keep
+the original offline, verify its history separately and require explicit
+migration and peer authorisation before joining under a fresh identity.
+Never change a version byte to migrate. Builds without ML-DSA refuse normal
+creation and restore. Their explicit `offline_fixture` option is confined to
+isolated version 2 compatibility tests and must never connect to a relay.
 
 ## 3. What travels
 
