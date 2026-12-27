@@ -338,11 +338,14 @@ impl Forge {
         genesis_for: Vec<u8>,
         seed: u8,
     ) -> Forge {
-        let signer = vec![
-            SigningKey::ed25519(&[seed; 32]),
-            #[cfg(feature = "ml-dsa")]
-            SigningKey::ml_dsa_65(&[seed.wrapping_add(1); 32]),
-        ];
+        #[cfg(feature = "ml-dsa")]
+        let signer = {
+            let ed = blake3::derive_key("gsp/v0/author/ed25519", &[seed; 32]);
+            let pq = blake3::derive_key("gsp/v0/author/ml-dsa-65", &[seed; 32]);
+            vec![SigningKey::ed25519(&ed), SigningKey::ml_dsa_65(&pq)]
+        };
+        #[cfg(not(feature = "ml-dsa"))]
+        let signer = vec![SigningKey::ed25519(&[seed; 32])];
         let genesis = KeyLogEntry {
             hash_alg: 1,
             prev: None,
