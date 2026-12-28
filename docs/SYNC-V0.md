@@ -280,7 +280,10 @@ One round of a transport, for a replica `r`:
 1. **Push** the head of the outbox. On `Ack`, take the acknowledged items out
    of the outbox but **keep them** until each has come back in a pull (an
    _echo_, recognised by its exact bytes). They normally echo in the next
-   pull. At most 1024 are kept; beyond that the oldest are forgotten.
+   pull. If the echo arrives before `Ack`, recognise the exact bytes as a
+   duplicate but leave the item in the outbox. Only `Ack` drains it;
+   a subsequent echo may clear acknowledged retention, except while forked.
+   At most 1024 acknowledged items are kept; beyond that the oldest are forgotten.
 2. **Pull** after the cursor. Hand every item to the replica with its
    position; the cursor moves to the highest position handed over, whatever
    became of the item. A transport never stops at, or retries, an item

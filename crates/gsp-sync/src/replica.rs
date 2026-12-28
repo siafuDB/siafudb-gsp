@@ -1029,6 +1029,13 @@ impl Replica {
         if sealed.len() > MAX_SEALED_BYTES {
             return self.reject(Reject::TooLarge);
         }
+        // An exact echo may arrive before its push acknowledgement. Keep
+        // the item in the outbox until the transport acknowledges it; an
+        // echo alone is not a durable acknowledgement. In particular, a
+        // forked replica must not adopt its own losing branch again.
+        if self.outbox.iter().any(|item| item.as_slice() == sealed) {
+            return self.duplicate();
+        }
         // One of our own items coming back: the relay has it.
         if !self.unechoed.is_empty() {
             let hash = *blake3::hash(sealed).as_bytes();
