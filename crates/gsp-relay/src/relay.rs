@@ -2,6 +2,7 @@
 //! Transport-independent; [`crate::http`] maps it onto HTTP.
 
 use crate::config::{Config, ITEM_OVERHEAD};
+use crate::frame::{MALFORMED, precheck_push};
 use crate::log::{frag, info, warning};
 use crate::store::{Store, TokenHash, lock};
 use gsp_wire::{Message, SealedOp};
@@ -586,12 +587,22 @@ impl Relay {
             .unwrap_or(Err(STORAGE))
     }
 
-    /// Decode a `Push` frame and handle it, both on the blocking pool.
+    /// Admit an encoded `Push` from any transport. Enforce the request
+    /// byte cap, allocation-free shape and item limits, and fragment token
+    /// admission before the strict decoder or decode budget is used.
+    /// Decode and store on the blocking pool; [`Relay::push`] rechecks the
+    /// token under the registration race and acknowledges nonempty pushes
+    /// after the store accepts them.
     ///
     /// At most [`Config::max_decode_bytes`] of request bodies are being
     /// decoded at any moment; a body that does not fit right now is refused
     /// with `503` instead of queued.
     pub async fn push_encoded(&self, auth: Auth, body: Vec<u8>) -> Result<Message, Reject> {
+        if body.len() > self.config().max_request_bytes {
+            return Err(Reject::new(413, "request body too large"));
+        }
+        let fragment_id = precheck_push(&body, self.config())?;
+        self.preauth(&auth, fragment_id)?;
         let permits = u32::try_from(body.len().max(1)).map_err(|_| BUSY)?;
         let permit = self
             .inner
@@ -609,7 +620,7 @@ impl Relay {
                     sealed,
                 }) => relay.push(&auth, &fragment_id, &sealed),
                 Ok(_) => Err(Reject::new(400, "expected a Push frame")),
-                Err(_) => Err(Reject::new(400, "malformed frame")),
+                Err(_) => Err(MALFORMED),
             };
             drop(permit);
             result
