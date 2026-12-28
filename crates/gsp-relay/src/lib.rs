@@ -18,6 +18,7 @@
 
 pub mod config;
 pub mod dirstore;
+mod frame;
 pub mod http;
 pub mod log;
 pub mod relay;

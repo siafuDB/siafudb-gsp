@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use gsp_relay::{
-    Config, DirStore, Fsync, LoadedFragment, MemStore, Relay, Secret, Store, TokenHash,
+    Auth, Config, DirStore, Fsync, LoadedFragment, MemStore, Relay, Secret, Store, TokenHash,
 };
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -599,4 +599,77 @@ async fn data_directory_is_locked() {
     let again = dir_relay(&dir, Config::default());
     let f = Fragment::new(1);
     assert_eq!(push(&again, &f, f.seal_n(1, 10)).await, (1, 1));
+}
+
+/// Non-HTTP transports must share the HTTP admission boundary, including
+/// byte limits and token checks before strict CBOR decoding.
+#[tokio::test]
+async fn encoded_push_enforces_admission_and_replays_after_restart() {
+    let registration = b64url(&Rng(43).bytes(32));
+    let cfg = Config {
+        max_request_bytes: 1024,
+        max_push_items: 2,
+        registration_token: Some(Secret::new(registration.clone())),
+        ..Config::default()
+    };
+    let dir = TempDir::new();
+    let relay = dir_relay(&dir, cfg.clone());
+    let owner = Fragment::new(41);
+    let stranger = Fragment::new(42);
+    let auth = Auth {
+        token: *blake3::hash(&owner.token).as_bytes(),
+        registration: Some(*blake3::hash(registration.as_bytes()).as_bytes()),
+    };
+    let wrong = Auth::token(*blake3::hash(&stranger.token).as_bytes());
+    let items = owner.seal_n(1, 10);
+    let body = owner.push_bytes(items.clone());
+    let mut noncanonical = body.clone();
+    let at = noncanonical
+        .windows(2)
+        .position(|w| w == [0x85, 0x00])
+        .unwrap();
+    noncanonical.splice(at + 1..at + 2, [0x18, 0x00]);
+    assert_eq!(
+        relay
+            .push_encoded(wrong, noncanonical.clone())
+            .await
+            .unwrap_err()
+            .status,
+        403
+    );
+    assert_eq!(relay.fragment_count(), 0);
+    let ack = relay.push_encoded(auth, body.clone()).await.unwrap();
+    assert_eq!(
+        ack,
+        gsp_wire::Message::Ack {
+            fragment_id: owner.id.clone(),
+            cursor: 1,
+            count: 1,
+        }
+    );
+    for (credentials, frame, status) in [
+        (wrong, noncanonical.clone(), 401),
+        (auth, noncanonical, 400),
+        (auth, owner.push_bytes(owner.seal_n(1, 1024)), 413),
+        (auth, owner.push_bytes(owner.seal_n(3, 10)), 413),
+    ] {
+        assert_eq!(
+            relay
+                .push_encoded(credentials, frame)
+                .await
+                .unwrap_err()
+                .status,
+            status
+        );
+    }
+    drop(relay);
+    let reopened = dir_relay(&dir, cfg);
+    assert_eq!(reopened.push_encoded(auth, body).await.unwrap(), ack);
+    assert_eq!(
+        batch(
+            reopened.pull_now(&auth.token, &owner.id, 0, 0).unwrap(),
+            &owner
+        ),
+        (1, false, items)
+    );
 }
