@@ -1,7 +1,7 @@
 //! HTTP mapping of the relay (SYNC-V0 section 6) and the TCP server loop.
 
 use crate::config::MAX_WAIT_MS;
-use crate::frame::{MALFORMED, precheck_pull};
+use crate::frame::MAX_PULL_BODY;
 use crate::log::{info, warning};
 use crate::relay::{Auth, Reject, Relay};
 use crate::store::TokenHash;
@@ -21,8 +21,6 @@ use tokio::sync::Semaphore;
 pub type ReplyBody = Full<Bytes>;
 
 const CBOR: HeaderValue = HeaderValue::from_static("application/cbor");
-/// A `Pull` frame is under 100 bytes; no reason to read more.
-const MAX_PULL_BODY: usize = 1024;
 
 enum BodyError {
     TooLarge,
@@ -244,16 +242,7 @@ impl Relay {
         let wait = wait_ms(req.uri().query())?;
         let cap = self.config().max_request_bytes.min(MAX_PULL_BODY);
         let body = self.body(req.into_body(), cap).await?;
-        precheck_pull(&body)?;
-        // At most 1 KiB of flat fields: decoded in place.
-        match Message::from_bytes(&body).map_err(|_| MALFORMED)? {
-            Message::Pull {
-                fragment_id,
-                after,
-                limit,
-            } => self.pull(token, &fragment_id, after, limit, wait).await,
-            _ => Err(Reject::new(400, "expected a Pull frame")),
-        }
+        self.pull_encoded(token, &body, wait).await
     }
 
     /// Answer one HTTP request. Never panics on any input; every failure is
@@ -376,7 +365,7 @@ pub async fn serve(
 mod tests {
     use super::*;
     use crate::config::Config;
-    use crate::frame::precheck_push;
+    use crate::frame::{MALFORMED, precheck_pull, precheck_push};
 
     fn frame(m: &Message) -> Vec<u8> {
         m.to_bytes().unwrap()

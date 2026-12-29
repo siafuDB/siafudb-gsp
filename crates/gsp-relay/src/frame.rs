@@ -3,6 +3,9 @@
 use crate::config::Config;
 use crate::relay::{MAX_FRAGMENT_ID, Reject};
 
+/// A Pull frame is under 100 bytes; no reason to accept more than 1 KiB.
+pub(crate) const MAX_PULL_BODY: usize = 1024;
+
 pub(crate) const MALFORMED: Reject = Reject::new(400, "malformed frame");
 
 /// Allocation-free walk over CBOR item heads, used to turn away bodies of
