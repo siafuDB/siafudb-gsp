@@ -37,8 +37,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
-  # gsp-wire and gsp-sync without ML-DSA (the `ml-dsa` feature off): the
-  # Ed25519-only build a browser bundle can use. Built per package, so that
+  # Test the isolated classical wire/replica compatibility fixtures without
+  # ML-DSA. This is not an online or browser profile. Build per package so
   # the relay does not switch the feature back on through feature unification.
   no-ml-dsa:
     name: without ml-dsa (gsp-wire, gsp-sync)

@@ -113,9 +113,13 @@ handled exactly like an id it has never heard of:
 - the object is kept and evaluated again by software that has the algorithm.
   It is not dropped as invalid and not counted against its author.
 
-So an Ed25519-only implementation can take full part in a fragment whose
-authors all have the policy `[1]`, and cannot verify, and so does not apply,
-the ops of a hybrid author.
+At the wire-format level, an Ed25519-only implementation can verify legacy
+objects whose authors have policy `[1]`; it cannot verify or apply the ops of
+a hybrid author. This compatibility is not permission to participate online.
+The current replica admission profile requires hybrid `[1, 2]` for online
+operation, including browsers. See [SYNC-V0](SYNC-V0.md) for explicit offline
+migration and the restricted compatibility fixture mode. The wire format and
+legacy test vectors remain unchanged.
 
 `format` is the structure version. This document defines `format = 0`. A
 structure with another `format` is `Unverifiable` (section 6), not invalid.
