@@ -673,3 +673,67 @@ async fn encoded_push_enforces_admission_and_replays_after_restart() {
         (1, false, items)
     );
 }
+
+/// The encoded Pull route shares token, frame and cursor checks with HTTP.
+/// The real directory store is reopened before reading either page.
+#[tokio::test]
+async fn encoded_pull_enforces_admission_and_recovers_cursor_after_restart() {
+    let dir = TempDir::new();
+    let cfg = Config::default();
+    let owner = Fragment::new(45);
+    let stranger = Fragment::new(46);
+    let token = *blake3::hash(&owner.token).as_bytes();
+    let wrong = *blake3::hash(&stranger.token).as_bytes();
+    let items = owner.seal_n(2, 10);
+    let relay = dir_relay(&dir, cfg.clone());
+    relay
+        .push_encoded(Auth::token(token), owner.push_bytes(items.clone()))
+        .await
+        .unwrap();
+    drop(relay);
+    let relay = dir_relay(&dir, cfg);
+    let frame = |after, limit| {
+        gsp_wire::Message::Pull {
+            fragment_id: owner.id.clone(),
+            after,
+            limit,
+        }
+        .to_bytes()
+        .unwrap()
+    };
+    let first = frame(0, 1);
+    let mut noncanonical = frame(0, 0);
+    assert_eq!(noncanonical.pop(), Some(0));
+    noncanonical.extend_from_slice(&[0x18, 0]);
+    for (credentials, body, status) in [
+        (wrong, first.clone(), 401),
+        (token, noncanonical, 400),
+        (token, owner.push_bytes(items.clone()), 400),
+        (token, vec![0; 1025], 413),
+    ] {
+        assert_eq!(
+            relay
+                .pull_encoded(credentials, &body, Duration::ZERO)
+                .await
+                .unwrap_err()
+                .status,
+            status
+        );
+    }
+    let first = relay
+        .pull_encoded(token, &first, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(batch(first, &owner), (1, true, items[..1].to_vec()));
+    let second = relay
+        .pull_encoded(token, &frame(1, 1), Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(batch(second, &owner), (2, false, items[1..].to_vec()));
+    let reset = relay
+        .pull_encoded(token, &frame(9, 0), Duration::from_secs(25))
+        .await
+        .unwrap();
+    assert_eq!(batch(reset, &owner), (2, false, vec![]));
+    assert_eq!(relay.poll_count(), 0);
+}

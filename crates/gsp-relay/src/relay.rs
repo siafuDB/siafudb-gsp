@@ -2,7 +2,7 @@
 //! Transport-independent; [`crate::http`] maps it onto HTTP.
 
 use crate::config::{Config, ITEM_OVERHEAD};
-use crate::frame::{MALFORMED, precheck_push};
+use crate::frame::{MALFORMED, MAX_PULL_BODY, precheck_pull, precheck_push};
 use crate::log::{frag, info, warning};
 use crate::store::{Store, TokenHash, lock};
 use gsp_wire::{Message, SealedOp};
@@ -627,6 +627,31 @@ impl Relay {
         })
         .await
         .unwrap_or(Err(STORAGE))
+    }
+
+    /// Admit a canonical encoded Pull from any transport, including the
+    /// same request cap and shape check as HTTP. Only flat, bounded fields
+    /// reach the strict decoder. The existing pull path authenticates
+    /// registered fragments and enforces cursor, batch and long-poll limits.
+    /// This token check is not a transport peer identity check.
+    pub async fn pull_encoded(
+        &self,
+        token: TokenHash,
+        body: &[u8],
+        wait: Duration,
+    ) -> Result<Message, Reject> {
+        if body.len() > self.config().max_request_bytes.min(MAX_PULL_BODY) {
+            return Err(Reject::new(413, "request body too large"));
+        }
+        precheck_pull(body)?;
+        match Message::from_bytes(body).map_err(|_| MALFORMED)? {
+            Message::Pull {
+                fragment_id,
+                after,
+                limit,
+            } => self.pull(token, &fragment_id, after, limit, wait).await,
+            _ => Err(Reject::new(400, "expected a Pull frame")),
+        }
     }
 
     /// Handle a `Pull`, holding it for up to `wait` (clamped to 25 s) while
